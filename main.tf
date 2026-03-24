@@ -65,7 +65,6 @@ data "archive_file" "lambda_zip" {
 #################################
 
 resource "aws_lambda_function" "hello_lambda" {
-
   function_name = "terraform-hello-world"
 
   runtime = "python3.9"
@@ -111,7 +110,6 @@ resource "aws_api_gateway_method" "hello_method" {
 #################################
 
 resource "aws_api_gateway_integration" "lambda_integration" {
-
   rest_api_id = aws_api_gateway_rest_api.hello_api.id
   resource_id = aws_api_gateway_resource.hello_resource.id
   http_method = aws_api_gateway_method.hello_method.http_method
@@ -127,30 +125,42 @@ resource "aws_api_gateway_integration" "lambda_integration" {
 #################################
 
 resource "aws_lambda_permission" "api_gateway_permission" {
-
   statement_id  = "AllowAPIGatewayInvoke"
-
-  action = "lambda:InvokeFunction"
-
+  action        = "lambda:InvokeFunction"
   function_name = aws_lambda_function.hello_lambda.function_name
+  principal     = "apigateway.amazonaws.com"
 
-  principal = "apigateway.amazonaws.com"
-
+  # Important: This limits permission to just this API
   source_arn = "${aws_api_gateway_rest_api.hello_api.execution_arn}/*/*"
 }
 
 #################################
-# API Deployment
+# API Deployment & Stage
 #################################
 
 resource "aws_api_gateway_deployment" "hello_deployment" {
-
-  depends_on = [
-    aws_api_gateway_integration.lambda_integration
-  ]
-
   rest_api_id = aws_api_gateway_rest_api.hello_api.id
-  stage_name  = "prod"
+
+  # This block ensures that any change to the API triggers a new deployment
+  triggers = {
+    redeployment = sha1(jsonencode([
+      aws_api_gateway_resource.hello_resource.id,
+      aws_api_gateway_method.hello_method.id,
+      aws_api_gateway_integration.lambda_integration.id,
+    ]))
+  }
+
+  lifecycle {
+    create_before_destroy = true
+  }
+
+  depends_on = [aws_api_gateway_integration.lambda_integration]
+}
+
+resource "aws_api_gateway_stage" "hello_stage" {
+  deployment_id = aws_api_gateway_deployment.hello_deployment.id
+  rest_api_id   = aws_api_gateway_rest_api.hello_api.id
+  stage_name    = "prod"
 }
 
 #################################
@@ -158,7 +168,6 @@ resource "aws_api_gateway_deployment" "hello_deployment" {
 #################################
 
 output "api_url" {
-
-  value = "${aws_api_gateway_deployment.hello_deployment.invoke_url}/hello"
-
+  # URL is now derived from the Stage resource
+  value = "${aws_api_gateway_stage.hello_stage.invoke_url}/hello"
 }
